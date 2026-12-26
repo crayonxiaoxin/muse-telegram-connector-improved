@@ -4,11 +4,11 @@
 
 ## 快速开始
 
-1. 在 Telegram 里找 @BotFather 用 `/newbot` 建一个 bot，保存 token；再用 `/setprivacy` 把隐私模式设为 Disable（群里才能看到全部消息）。
-2. 把本仓库链接发给你的 Muse，让它按 `connector/CONNECTOR.md` 登记 token（provider `telegram-bot`，placement `url_path_segment:/bot{}`，host `api.telegram.org`），token 只填进保险库的安全页面。
-3. 克隆本仓库到固定位置，在根目录运行 `bash deploy.sh`：连接器与 relay 脚本以符号链接部署进工作区，生成 `local.json` 模板，并安装 systemd 托管的监听服务。
-4. 在 `~/workspace/telegram-relay/local.json` 填 bot 身份与访问控制（`bot_username` / `bot_id` / `owner_ids` / `group_ids`，只放本机、不进仓库）。
-5. 验证：`python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/tg.py get-me` 返回 `ok: true` 即成功。
+1. 在 Telegram 里找 @BotFather 用 `/newbot` 建一个 bot，保存它给你的 token。
+2. 把本仓库链接发给你的 Muse，跟它说一句「按这个仓库帮我装 Telegram 连接器」。
+3. 按 Muse 的引导，在它给的安全页面里填好 token（只进保险库，不经过聊天记录），其余部署、配置和验证它会自己完成。
+
+就这么简单，装好后直接私聊 bot，或者把它拉进群，就能和你的 Muse 说话了。
 
 ## 主要改良
 
