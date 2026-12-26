@@ -1,0 +1,99 @@
+# Telegram Bot
+
+- `custom.telegram-bot` connects Muse to the Telegram Bot API at `api.telegram.org`. It authenticates with the registered `api_key` credential, which is the bot token you created with BotFather for your own bot.
+
+- Helpers live in `~/workspace/custom-connectors/custom.telegram-bot/bin/`. `tg.py` offers: send-message (long text auto-split, `--button 'label|data'` / `--button-row 'a|1;b|2'` inline buttons, `--dedupe-key` anti-duplicate), send-photo/video/document/voice (auto-converts to OGG/Opus)/audio/animation/sticker/video-note, send-media-group albums, send-location, send-poll, edit-message (progress updates), delete/forward/copy/pin/unpin-message, answer-callback, edit-reply-markup, set/get-commands, download-file, react, chat-action, get-me/health/get-chat, webhook helpers and set-profile-photo. Caption overflow over 1024 chars is sent as a follow-up message; markup parse errors fall back to plain text; 429 responses honour retry_after. Every send is logged to `~/workspace/telegram-relay/outbox.jsonl`.
+- Inbound: the relay (`relay/listener.py` + `relay/fetch.py`) subscribes to message/edited/channel/callback_query/message_reaction/my_chat_member/poll updates and queues rich records (media file_id, media_group_id, entities, quote/reply context, forward origin, location/contact/poll, callback_data). A 5s hook (`hooks/telegram-queue-watch.sh`) wakes an agent, a 1-minute cron is the recovery backstop, `relay/claim.py` atomically claims keys against duplicate replies, and `relay/maintain.py` archives old handled records weekly. Private chats can be owner-restricted and groups allowlisted via `local.json` (`owner_ids`, `group_ids`).
+
+## Connect
+
+- The connection was registered with `credentials.request_api_access` and these details. Reuse them to reconnect:
+
+```json
+{
+  "provider": "telegram-bot",
+  "auth_scheme": "api_key",
+  "placement": "url_path_segment:/bot{}",
+  "api_hosts": ["api.telegram.org"]
+}
+```
+
+- Before the first change in a conversation, prove access with a harmless read:
+
+```text
+python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/tg.py get-me
+```
+
+## Credentials
+
+- The registered connection holds the credential. Helpers import `/opt/muse/skills/custom-connector-setup/bin/dynamic_credentials.py`, which returns an `hsurr:` surrogate and places it where the provider reads the key. Muse swaps in the real credential only on an approved request to a registered host.
+
+- Never put a key, token, password or cookie in this doc, a helper, a command argument, an environment variable or a log. Never ask the user to paste one in chat.
+
+- Keep redirects disabled on authenticated requests.
+
+- On a 401 or 403, check the request first. Confirm that the helper attached the credential, that the host is registered and that the placement and scopes match.
+
+- Only when a request that carried the credential is still rejected, call `credentials.request_api_access` with the details above and `"reconnect": true`.
+
+## Build the request URL
+
+- Build Bot API URLs by concatenating the raw surrogate after `bot`, exactly as `tg.py` does through `dynamic_credential_entry`. The runtime swap matches the surrogate literally, so it must reach the request byte for byte: never percent-encode it. Do not use `url_with_surrogate_path_segment` for this connector, because it percent-encodes the colon inside the surrogate and the swap then cannot find the surrogate, which makes Telegram answer 404.
+
+- Never print a request URL, because it carries the surrogate.
+
+## Verify the bot identity
+
+- Read the bot account behind the stored token. This call changes nothing.
+
+```text
+python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/tg.py get-me
+```
+
+- Read `result.username`, `result.id`, `result.can_join_groups` and `result.can_read_all_group_messages` from the JSON output. `can_read_all_group_messages` is true only when group privacy mode is off for the bot (BotFather `/setprivacy`, or make the bot a group admin).
+
+## Fetch new messages
+
+- Read the updates Telegram buffered for the bot. getUpdates with an offset confirms all earlier updates, so advance the offset only after the updates are safely stored. The relay daemon `relay/listener.py` in the repository owns that state: it appends records to a local queue file and advances the offset only after they are durable on disk.
+
+```text
+python3 ~/workspace/telegram-relay/fetch.py
+```
+
+- The scripts append compact records to `~/workspace/telegram-relay/queue.jsonl`, persist the offset in `~/workspace/telegram-relay/state.json`, and run only inside agent turns, because hooks and system services have no connector credentials in this runtime. The bot's own username, id and name keywords come from a `local.json` in the relay directory (see `relay/fetch.py`); that file is local-only and never committed.
+
+## Send a message
+
+- Send a text message as the bot to a chat the bot belongs to. This changes state, so only send when the user asked for it or when a watch task's rules apply.
+
+```text
+python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/tg.py send-message --chat-id <chat_id> --text "<text>"
+```
+
+- Add `--reply-to <message_id>` to reply to one message, and `--thread-id <message_thread_id>` for a forum topic inside a supergroup. Read the new `result.message_id` from the JSON output.
+
+## Read a chat
+
+- Read basic information about a chat by id or username. This call changes nothing.
+
+```text
+python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/tg.py get-chat --chat-id <chat_id>
+```
+
+## Recover from errors
+
+- Telegram answers 404 when the token in the path is not in the `<bot id>:<secret>` format at all. Check the URL construction and the surrogate handling first, because a percent-encoded or missing surrogate produces exactly this answer even when the stored token is correct.
+
+- Telegram answers 401 when the token format is right but the token is wrong or revoked. Ask the user to confirm the current token in BotFather under API Token, then reconnect.
+
+- After a failed or timed-out change, check the current state with a read before trying again, because the first request may have completed.
+
+## Limits
+
+- The bot sees group messages only when group privacy mode is off for this bot. It cannot read chats it has not joined, and Telegram keeps unconfirmed updates for about 24 hours.
+
+- The watch runs as a resident zero-LLM daemon (`~/workspace/telegram-relay/listener.py`) that long-polls getUpdates itself, queues messages exactly like fetch.py, and writes a heartbeat (`listener-state.json`); agents are woken only to reply to queued records. In production the daemon is hosted as a systemd service (see `systemd/` in this repo), which restarts it within seconds when killed. VM/runtime replacements wipe the unit, so a runtime-managed hook or scheduled task watches the heartbeat and re-runs `systemd/install.sh` to restore hosting. Telegram buffers unconfirmed updates for about 24 hours and the offset advances only after records are durable on disk, so interruptions delay but never lose messages. Reactions and replies are still minutes late at best, never guaranteed instant, because an agent turn must judge each message.
+
+## Related skills
+
+- Use `muse.skill_search` to find other skills and `muse.connector_search` to find other connectors.
