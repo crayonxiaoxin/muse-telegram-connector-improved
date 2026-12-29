@@ -7,6 +7,22 @@ source "$HATCH_HOOK_RUNTIME"
 # Anti-spam: if we already woke for the exact same unhandled set less than
 # 180s ago, stay silent (agent is presumably still working on it).
 
+# Listener health (2026-12-29 毛毛方案): check heartbeat in-script, restart
+# without waking an agent. Cron backstop降为每小时。
+python3 - <<'PYEOF' || true
+import json, os, subprocess, time
+base = os.path.expanduser('~/workspace/telegram-relay')
+if os.path.exists(os.path.join(base, 'listener.stop')):
+    raise SystemExit
+try:
+    st = json.load(open(os.path.join(base, 'listener-state.json')))
+    beat = st.get('beat_at', 0)
+except Exception:
+    beat = 0
+if time.time() - beat > 300:
+    subprocess.run(['sudo', 'bash', os.path.join(base, 'systemd/install.sh')], timeout=120)
+PYEOF
+
 QUEUE="$HOME/workspace/telegram-relay/queue.jsonl"
 HANDLED="$HOME/workspace/telegram-relay/handled.txt"
 CLAIMED="$HOME/workspace/telegram-relay/claimed.txt"
