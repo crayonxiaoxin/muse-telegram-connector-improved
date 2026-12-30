@@ -53,9 +53,9 @@ import fetch as relay  # noqa: E402  (fetch.py: rules, offset, tg, paths)
 STATE = os.path.join(BASE, "listener-state.json")
 LOG = os.path.join(BASE, "listener.log")
 STOP = os.path.join(BASE, "listener.stop")
-POLL_TIMEOUT = 50          # server-side long-poll seconds per call
-HTTP_TIMEOUT = 75          # client timeout must exceed the poll
-BACKOFF_START = 5
+POLL_TIMEOUT = 25          # shorter poll = fresher heartbeat
+HTTP_TIMEOUT = 40
+BACKOFF_START = 1
 BACKOFF_MAX = 60
 
 
