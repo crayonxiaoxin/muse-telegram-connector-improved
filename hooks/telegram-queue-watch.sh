@@ -19,7 +19,7 @@ try:
     beat = st.get('beat_at', 0)
 except Exception:
     beat = 0
-if time.time() - beat > 300:
+if time.time() - beat > 75:
     subprocess.run(['sudo', 'bash', os.path.join(base, 'systemd/install.sh')], timeout=120)
 PYEOF
 
